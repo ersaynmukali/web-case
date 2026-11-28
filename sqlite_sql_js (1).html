@@ -1,0 +1,1554 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Эко-Навигатор и Пункты Помощи — SQLite (sql.js)</title>
+  <!-- Подключение Tailwind CSS для современного адаптивного дизайна -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Шрифт Inter для высокой читаемости -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <!-- Подключение sql.js (SQLite в WebAssembly) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+              900: '#064e3b',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Плавные переходы и кастомный скроллбар для SQL-консоли */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Уведомления (вместо запрещённого alert) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Верхняя навигационная панель -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between py-3 gap-3">
+        <!-- Логотип и название -->
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-brand-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" />
+              </svg>
+            </div>
+            <div>
+              <h1 class="text-lg font-bold text-slate-900 leading-tight">Эко-Навигатор & Помощь</h1>
+              <div class="flex items-center gap-2 text-xs text-slate-500">
+                <span id="db-status-badge" class="inline-flex items-center gap-1.5 text-amber-600 font-medium">
+                  <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                  Инициализация SQLite WASM...
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Навигация по вкладкам и управление БД -->
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Переключатель вкладок -->
+          <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+            <button id="tab-btn-catalog" onclick="switchTab('catalog')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition bg-white text-brand-700 shadow-sm">
+              Справочник пунктов
+            </button>
+            <button id="tab-btn-inspector" onclick="switchTab('inspector')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+              <span>SQL-инспектор</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-mono bg-slate-200 text-slate-700 rounded">РК2</span>
+            </button>
+          </div>
+
+          <div class="h-6 w-px bg-slate-200 hidden sm:block mx-1"></div>
+
+          <!-- Кнопки управления файлом базы данных -->
+          <button onclick="exportDatabase()" title="Скачать файл базы данных SQLite" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium transition inline-flex items-center gap-1.5 border border-slate-200">
+            <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            <span>Экспорт .sqlite</span>
+          </button>
+
+          <label title="Загрузить свой файл базы данных .sqlite или .db" class="cursor-pointer px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium transition inline-flex items-center gap-1.5 border border-slate-200">
+            <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            <span>Импорт</span>
+            <input type="file" id="import-db-input" accept=".sqlite,.db,.sqlite3" class="hidden" onchange="importDatabase(event)" />
+          </label>
+
+          <button onclick="openResetModal()" title="Сбросить базу к исходным данным" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs sm:text-sm font-medium transition inline-flex items-center gap-1.5 border border-rose-200">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span class="hidden sm:inline">Сброс БД</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ===================================================================== -->
+    <!-- ВКЛАДКА 1: СПРАВОЧНИК ПУНКТОВ ПОМОЩИ И ЭКО-СБОРА                    -->
+    <!-- ===================================================================== -->
+    <section id="view-catalog" class="space-y-6">
+
+      <!-- Панель сводной статистики (агрегация SQL GROUP BY / COUNT) -->
+      <div id="stats-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <!-- Заполняется динамически из SQLite -->
+      </div>
+
+      <!-- Панель поиска, фильтров и кнопки добавления -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base sm:text-lg font-semibold text-slate-900">Поиск пунктов приёма и социальной помощи</h2>
+            <p class="text-xs sm:text-sm text-slate-500">Все фильтры выполняются через параметризованные SQL-запросы к локальной базе SQLite</p>
+          </div>
+          <button onclick="openAddLocationModal()" class="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium shadow-sm transition inline-flex items-center justify-center gap-2 shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Добавить пункт</span>
+          </button>
+        </div>
+
+        <!-- Поля фильтрации -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+          <!-- Поиск по названию/адресу/описанию -->
+          <div class="lg:col-span-5 relative">
+            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+            </span>
+            <input
+              type="text"
+              id="filter-search"
+              oninput="renderLocations()"
+              placeholder="Название, улица, батарейки, одежда..."
+              class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm transition"
+            />
+          </div>
+
+          <!-- Фильтр по категории -->
+          <div class="lg:col-span-3">
+            <select
+              id="filter-category"
+              onchange="renderLocations()"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm transition"
+            >
+              <option value="">Все категории</option>
+            </select>
+          </div>
+
+          <!-- Фильтр по району -->
+          <div class="lg:col-span-2">
+            <select
+              id="filter-district"
+              onchange="renderLocations()"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm transition"
+            >
+              <option value="">Все районы</option>
+            </select>
+          </div>
+
+          <!-- Фильтр по статусу работы -->
+          <div class="lg:col-span-2">
+            <select
+              id="filter-status"
+              onchange="renderLocations()"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm transition"
+            >
+              <option value="">Любой статус</option>
+              <option value="open">Работает</option>
+              <option value="issues">Есть нюансы</option>
+              <option value="closed">Закрыто / Переполнено</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Быстрые теги категорий -->
+        <div id="category-pills" class="flex flex-wrap items-center gap-2 pt-1">
+          <!-- Генерируются из таблицы categories -->
+        </div>
+      </div>
+
+      <!-- Счётчик найденных объектов и подсказка про последний SQL-запрос -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 px-1">
+        <div id="results-counter" class="font-medium text-slate-700">Загрузка данных...</div>
+        <button onclick="switchTab('inspector')" class="text-brand-700 hover:text-brand-800 font-medium inline-flex items-center gap-1 self-start sm:self-auto">
+          <span>Посмотреть выполненный SQL-запрос в инспекторе →</span>
+        </button>
+      </div>
+
+      <!-- Сетка карточек пунктов -->
+      <div id="locations-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        <!-- Карточки рендерятся из результата SELECT с JOIN и GROUP BY -->
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- ВКЛАДКА 2: SQL-ИНСПЕКТОР (ДЛЯ ЗАЩИТЫ РК2 И АНАЛИТИКИ)                 -->
+    <!-- ===================================================================== -->
+    <section id="view-inspector" class="hidden space-y-6">
+
+      <!-- Информационный блок об архитектуре БД -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div>
+            <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-700 mb-1">
+              Архитектура реляционной БД SQLite (WASM)
+            </span>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900">SQL-инспектор и аналитика базы данных</h2>
+            <p class="text-sm text-slate-600 mt-0.5">
+              Проверка схемы таблиц, индексов, агрегированной статистики (<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">GROUP BY</code>, <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">JOIN</code>) и выполнение произвольных SQL-запросов.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <span class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-mono">
+              PRAGMA foreign_keys = ON
+            </span>
+            <span class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-mono border border-emerald-200">
+              Auto-save: localStorage
+            </span>
+          </div>
+        </div>
+
+        <!-- Схема таблиц (из sqlite_master) -->
+        <div class="mt-4">
+          <h3 class="text-sm font-semibold text-slate-800 mb-3">Схема таблиц и индексов (из системной таблицы <code class="font-mono text-xs">sqlite_master</code>):</h3>
+          <div id="schema-cards" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <!-- Заполняется автоматически из sqlite_master -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Аналитика GROUP BY (готовый отчёт по категориям и районам) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <h3 class="text-base font-semibold text-slate-900 mb-1">Агрегация по категориям (<code class="font-mono text-xs text-brand-700">LEFT JOIN + GROUP BY</code>)</h3>
+          <p class="text-xs text-slate-500 mb-4">Количество пунктов, отчётов и средний рейтинг подтверждения по каждому направлению</p>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-200 text-xs uppercase text-slate-500 bg-slate-50">
+                  <th class="py-2.5 px-3 rounded-tl-lg">Категория</th>
+                  <th class="py-2.5 px-3 text-right">Пунктов</th>
+                  <th class="py-2.5 px-3 text-right">Отчётов</th>
+                  <th class="py-2.5 px-3 text-right rounded-tr-lg">Ср. оценка</th>
+                </tr>
+              </thead>
+              <tbody id="analytics-categories-body" class="divide-y divide-slate-100">
+                <!-- Заполняется из SQL -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <h3 class="text-base font-semibold text-slate-900 mb-1">Распределение по районам (<code class="font-mono text-xs text-brand-700">GROUP BY district</code>)</h3>
+          <p class="text-xs text-slate-500 mb-4">Покрытие городских районов точками сбора и благотворительной помощи</p>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-200 text-xs uppercase text-slate-500 bg-slate-50">
+                  <th class="py-2.5 px-3 rounded-tl-lg">Район</th>
+                  <th class="py-2.5 px-3 text-right">Всего точек</th>
+                  <th class="py-2.5 px-3 text-right rounded-tr-lg">Активных</th>
+                </tr>
+              </thead>
+              <tbody id="analytics-districts-body" class="divide-y divide-slate-100">
+                <!-- Заполняется из SQL -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Интерактивная SQL-консоль и журнал запросов -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Редактор SQL-запросов -->
+        <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-base font-semibold text-slate-900">Интерактивная SQL-консоль</h3>
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="setPresetQuery('join')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono text-slate-700 transition">JOIN + AVG</button>
+              <button onclick="setPresetQuery('top')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono text-slate-700 transition">Топ рейтинга</button>
+              <button onclick="setPresetQuery('reports')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono text-slate-700 transition">Свежие отчёты</button>
+              <button onclick="setPresetQuery('indexes')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono text-slate-700 transition">Индексы БД</button>
+            </div>
+          </div>
+
+          <textarea
+            id="sql-console-input"
+            rows="5"
+            class="w-full p-3.5 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs sm:text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-brand-500"
+            spellcheck="false"
+          >SELECT l.id, c.name AS category, l.title, l.district, COUNT(r.id) AS reports_count, ROUND(AVG(r.rating), 2) AS avg_rating
+FROM locations l
+JOIN categories c ON l.category_id = c.id
+LEFT JOIN reports r ON r.location_id = l.id
+GROUP BY l.id
+ORDER BY avg_rating DESC, reports_count DESC;</textarea>
+
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-xs text-slate-500">Поддерживаются SELECT, INSERT, UPDATE, DELETE, PRAGMA</span>
+            <button onclick="executeCustomSQL()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition shadow-sm inline-flex items-center gap-1.5">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span>Выполнить SQL</span>
+            </button>
+          </div>
+
+          <!-- Результат выполнения пользовательского SQL -->
+          <div id="sql-console-output" class="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono">
+            <span class="text-slate-500">Нажмите «Выполнить SQL», чтобы увидеть результат запроса...</span>
+          </div>
+        </div>
+
+        <!-- Лог последних выполненных приложением SQL-запросов -->
+        <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-base font-semibold text-slate-900">Журнал SQL-запросов сайта</h3>
+              <p class="text-xs text-slate-500">Показывает реальные запросы, выполняемые интерфейсом</p>
+            </div>
+            <button onclick="clearSqlLog()" class="text-xs text-slate-500 hover:text-slate-800 underline">Очистить</button>
+          </div>
+          <div id="sql-query-log" class="flex-1 max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
+            <!-- Лог пополняется автоматически -->
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Футер -->
+  <footer class="bg-white border-t border-slate-200 mt-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <div>Эко-Навигатор и Пункты Помощи • Клиентская реляционная СУБД SQLite (<code class="font-mono">sql.js</code> WebAssembly)</div>
+      <div>Все изменения автоматически сохраняются в <code class="font-mono">localStorage</code></div>
+    </div>
+  </footer>
+
+  <!-- ======================================================================= -->
+  <!-- МОДАЛЬНОЕ ОКНО 1: ДОБАВЛЕНИЕ / РЕДАКТИРОВАНИЕ ПУНКТА (INSERT / UPDATE)  -->
+  <!-- ======================================================================= -->
+  <div id="modal-location" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-xl border border-slate-200 overflow-hidden my-auto">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="modal-location-title" class="text-lg font-bold text-slate-900">Добавить пункт помощи</h3>
+        <button onclick="closeLocationModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="location-form" onsubmit="handleSaveLocation(event)" class="p-6 space-y-4">
+        <input type="hidden" id="loc-id" />
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Название пункта *</label>
+          <input type="text" id="loc-title" required placeholder="Например: Эко-бокс «Зелёный квартал»" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Категория *</label>
+            <select id="loc-category" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm">
+              <!-- Заполняется из БД -->
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Район города *</label>
+            <input type="text" id="loc-district" required list="districts-datalist" placeholder="Например: Алмалинский" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm" />
+            <datalist id="districts-datalist"></datalist>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Точный адрес *</label>
+          <input type="text" id="loc-address" required placeholder="ул. Толе би, 59 (вход со двора)" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">График работы *</label>
+            <input type="text" id="loc-hours" required placeholder="Пн–Сб: 09:00–20:00" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Текущий статус</label>
+            <select id="loc-status" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm">
+              <option value="open">Работает штатно</option>
+              <option value="issues">Есть нюансы / Очередь</option>
+              <option value="closed">Временно закрыто / Переполнено</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Что принимают / Условия помощи *</label>
+          <textarea id="loc-description" rows="3" required placeholder="Опишите правила приёма вторсырья, вещей или формат помощи..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none text-sm"></textarea>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2">
+          <button type="button" onclick="closeLocationModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">Отмена</button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition shadow-sm">Сохранить в SQLite</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- МОДАЛЬНОЕ ОКНО 2: ДЕТАЛИ ПУНКТА, ОТЗЫВЫ И ОТМЕТКА СТАТУСА (reports)     -->
+  <!-- ======================================================================= -->
+  <div id="modal-details" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-xl border border-slate-200 overflow-hidden my-auto">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div>
+          <div id="details-category-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700 mb-1.5"></div>
+          <h3 id="details-title" class="text-lg sm:text-xl font-bold text-slate-900"></h3>
+          <p id="details-address" class="text-xs sm:text-sm text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeDetailsModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+        <!-- Информация о точке -->
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-200/80 space-y-2 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-slate-500">График работы: <strong id="details-hours" class="text-slate-800"></strong></span>
+            <span id="details-status-badge"></span>
+          </div>
+          <p id="details-description" class="text-slate-700 leading-relaxed pt-1"></p>
+        </div>
+
+        <!-- Форма добавления отзыва / проверки статуса (INSERT INTO reports + UPDATE locations) -->
+        <form id="report-form" onsubmit="handleAddReport(event)" class="bg-brand-50/50 rounded-xl p-4 border border-brand-100 space-y-3">
+          <input type="hidden" id="report-location-id" />
+          <h4 class="text-sm font-bold text-slate-900">Оставить отчёт о посещении или обновить статус точки</h4>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Ваше имя</label>
+              <input type="text" id="report-author" required placeholder="Айгерим / Волонтёр" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-brand-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Актуальный статус</label>
+              <select id="report-status" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-brand-500">
+                <option value="open">Работает (проверено)</option>
+                <option value="issues">Есть нюансы / почти полон</option>
+                <option value="closed">Закрыто / контейнер полон</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Оценка удобства (1–5)</label>
+              <select id="report-rating" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-brand-500">
+                <option value="5">★★★★★ (5 — Отлично)</option>
+                <option value="4">★★★★☆ (4 — Хорошо)</option>
+                <option value="3">★★★☆☆ (3 — Нормально)</option>
+                <option value="2">★★☆☆☆ (2 — Неудобно)</option>
+                <option value="1">★☆☆☆☆ (1 — Не работает)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Комментарий для других жителей *</label>
+            <input type="text" id="report-comment" required placeholder="Например: Контейнер для батареек наполовину свободен, принимают без проблем." class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-brand-500" />
+          </div>
+
+          <div class="flex justify-end">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition shadow-sm">
+              Отправить отчёт (INSERT)
+            </button>
+          </div>
+        </form>
+
+        <!-- История отзывов и проверок из таблицы reports -->
+        <div>
+          <h4 class="text-sm font-bold text-slate-900 mb-2.5 flex items-center justify-between">
+            <span>История проверок и отзывов жителей</span>
+            <span id="details-reports-count" class="text-xs font-normal text-slate-500"></span>
+          </h4>
+          <div id="details-reports-list" class="space-y-2.5">
+            <!-- Список записей из reports -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- МОДАЛЬНОЕ ОКНО 3: ПОДТВЕРЖДЕНИЕ УДАЛЕНИЯ ИЛИ СБРОСА БД                  -->
+  <!-- ======================================================================= -->
+  <div id="modal-confirm" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-xl border border-slate-200 p-6 space-y-4">
+      <h3 id="confirm-title" class="text-lg font-bold text-slate-900">Подтверждение действия</h3>
+      <p id="confirm-message" class="text-sm text-slate-600"></p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button onclick="closeConfirmModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">Отмена</button>
+        <button id="confirm-action-btn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-medium transition">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- JAVASCRIPT: РАБОТА С SQL.JS, СХЕМА БД, CRUD, ЛОГИРОВАНИЕ И UI           -->
+  <!-- ======================================================================= -->
+  <script>
+    /**
+     * Глобальные переменные состояния приложения:
+     * SQL - инициализированный модуль sql.js (WebAssembly)
+     * db  - экземпляр базы данных SQLite в оперативной памяти
+     */
+    let SQL = null;
+    let db = null;
+    const STORAGE_KEY = 'eco_navigator_sqlite_db_v1';
+    const sqlHistoryLog = [];
+
+    /**
+     * Стартовый SQL-скрипт создания схемы (3 связанные таблицы + внешние ключи + индексы)
+     * и наполнения реалистичными данными для немедленной демонстрации работы сайта.
+     */
+    const INIT_SCHEMA_AND_SEED_SQL = `
+      PRAGMA foreign_keys = ON;
+
+      -- 1. Таблица категорий пунктов помощи и приёма вторсырья
+      CREATE TABLE IF NOT EXISTS categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        slug TEXT NOT NULL UNIQUE,
+        badge_color TEXT NOT NULL,
+        icon_svg TEXT NOT NULL
+      );
+
+      -- 2. Таблица локаций (пунктов сбора и социальной помощи)
+      CREATE TABLE IF NOT EXISTS locations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        district TEXT NOT NULL,
+        address TEXT NOT NULL,
+        hours TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'issues', 'closed')),
+        description TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+      );
+
+      -- 3. Таблица пользовательских отчётов, проверок статуса и отзывов
+      CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        location_id INTEGER NOT NULL,
+        author_name TEXT NOT NULL,
+        reported_status TEXT NOT NULL CHECK (reported_status IN ('open', 'issues', 'closed')),
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+        comment TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE
+      );
+
+      -- Индексы для ускорения фильтрации, поиска и объединений (JOIN)
+      CREATE INDEX IF NOT EXISTS idx_locations_category ON locations(category_id);
+      CREATE INDEX IF NOT EXISTS idx_locations_district ON locations(district);
+      CREATE INDEX IF NOT EXISTS idx_locations_status ON locations(status);
+      CREATE INDEX IF NOT EXISTS idx_reports_location ON reports(location_id);
+
+      -- Стартовые категории
+      INSERT INTO categories (id, name, slug, badge_color, icon_svg) VALUES
+        (1, 'Батарейки и электроника', 'ewaste', 'amber', '🔋'),
+        (2, 'Пластик, стекло и бумага', 'recycling', 'emerald', '♻️'),
+        (3, 'Одежда и обувь нуждающимся', 'clothes', 'sky', '🧥'),
+        (4, 'Продуктовая и соцпомощь', 'foodbank', 'rose', '🤝'),
+        (5, 'Утилизация просроченных лекарств', 'pharmacy', 'purple', '💊');
+
+      -- Стартовые пункты приёма и помощи
+      INSERT INTO locations (id, category_id, title, district, address, hours, status, description) VALUES
+        (1, 1, 'Эко-бокс «Зелёный импульс»', 'Алмалинский', 'ул. Толе би, 59 (холл ТЦ)', 'Ежедневно: 10:00–22:00', 'open', 'Приём пальчиковых и мизинчиковых батареек, аккумуляторов от смартфонов, старых кабелей и мелкой бытовой техники.'),
+        (2, 2, 'Станция раздельного сбора «Таза Қала»', 'Бостандыкский', 'пр. Гагарина, 124 (парковка у сквера)', 'Пн–Вс: 08:00–21:00', 'open', 'Принимаем чистый ПЭТ-пластик (маркировка 1, 2), алюминиевые банки, гофрокартон, макулатуру и стеклянные бутылки.'),
+        (3, 3, 'Благотворительный бокс «Тепло рук»', 'Медеуский', 'ул. Достык, 89 (вход со стороны двора)', 'Круглосуточно (24/7)', 'issues', 'Приём чистой сезонной одежды, детской обуви и постельного белья в хорошем состоянии для малоимущих семей.'),
+        (4, 4, 'Социальный центр «Жанұя»', 'Ауэзовский', 'мкр. Мамыр-4, д. 145А', 'Пн–Пт: 09:00–18:00', 'open', 'Сбор продуктов длительного хранения (крупы, масло, консервы), средств гигиены и горячие обеды для пожилых людей.'),
+        (5, 5, 'Спецконтейнер «Безопасная аптечка»', 'Алмалинский', 'ул. Байтурсынова, 72 (Аптека №1)', 'Ежедневно: 08:00–23:00', 'open', 'Безопасная утилизация просроченных таблеток, блистеров, мазей и ампул (кроме ртутных градусников).'),
+        (6, 2, 'Эко-хаб при университете', 'Бостандыкский', 'ул. Сатпаева, 22 (корпус ГУК)', 'Пн–Сб: 08:30–19:30', 'open', 'Студенческий пункт приёма макулатуры, пластиковых крышечек и тетрадей на переработку.'),
+        (7, 3, 'Пункт взаимопомощи «Екінші тыныс»', 'Турксибский', 'ул. Сейфуллина, 18', 'Вт–Вс: 10:00–19:00', 'closed', 'Приём тёплой зимней одежды, детских колясок и учебников. Сейчас проводится сортировка накопившихся вещей.');
+
+      -- Стартовые отчёты и оценки жителей
+      INSERT INTO reports (location_id, author_name, reported_status, rating, comment, created_at) VALUES
+        (1, 'Данияр К.', 'open', 5, 'Сдал сегодня целый пакет батареек и старые наушники, бокс стоит прямо у центрального входа.', '2026-11-25 14:20:00'),
+        (1, 'Алина М.', 'open', 5, 'Удобное расположение, контейнер не переполнен.', '2026-11-27 18:05:00'),
+        (2, 'Сергей В.', 'open', 5, 'Очень вежливый оператор, помог рассортировать пластик по фракциям.', '2026-11-26 11:40:00'),
+        (3, 'Мадина Т.', 'issues', 4, 'Контейнер почти заполнен доверху, пакеты помещаются с трудом — лучше приносить небольшие свёртки.', '2026-11-28 10:15:00'),
+        (4, 'Руслан А.', 'open', 5, 'Передали продуктовые наборы, всё организовано чётко и с душой.', '2026-11-24 16:50:00'),
+        (5, 'Елена П.', 'open', 5, 'Отличная инициатива, чтобы не выбрасывать лекарства в обычный мусор.', '2026-11-27 12:30:00'),
+        (6, 'Тимур Б.', 'open', 4, 'Сдали с группой 15 кг старых конспектов и черновиков.', '2026-11-26 15:10:00'),
+        (7, 'Асем Н.', 'closed', 3, 'На двери табличка, что приём возобновится со следующего вторника после разбора склада.', '2026-11-28 13:00:00');
+    `;
+
+    /**
+     * Инициализация SQLite WebAssembly при загрузке страницы.
+     * Проверяет наличие сохранённой базы в localStorage; если её нет — разворачивает стартовую схему.
+     */
+    async function initApp() {
+      try {
+        SQL = await initSqlJs({
+          locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}`
+        });
+
+        const savedBase64 = localStorage.getItem(STORAGE_KEY);
+        if (savedBase64) {
+          try {
+            const binaryArray = base64ToUint8Array(savedBase64);
+            db = new SQL.Database(binaryArray);
+            db.run('PRAGMA foreign_keys = ON;');
+            logSqlQuery('RESTORE FROM localStorage', 'База данных успешно восстановлена из локального хранилища браузера.');
+          } catch (restoreErr) {
+            console.warn('Ошибка чтения БД из localStorage, пересоздаём заново:', restoreErr);
+            createFreshDatabase();
+          }
+        } else {
+          createFreshDatabase();
+        }
+
+        updateDbStatusBadge(true);
+        populateFilterDropdowns();
+        renderAllViews();
+      } catch (err) {
+        console.error('Критическая ошибка инициализации sql.js:', err);
+        updateDbStatusBadge(false);
+        showToast('Не удалось загрузить WebAssembly-модуль SQLite. Проверьте подключение к интернету.', 'error');
+      }
+    }
+
+    /**
+     * Создаёт чистую базу данных SQLite в памяти и выполняет стартовый SQL-скрипт.
+     */
+    function createFreshDatabase() {
+      if (db) {
+        db.close();
+      }
+      db = new SQL.Database();
+      db.run(INIT_SCHEMA_AND_SEED_SQL);
+      saveDatabaseToStorage();
+      logSqlQuery('INIT SCHEMA & SEED', 'Созданы таблицы categories, locations, reports, индексы и загружены стартовые данные.');
+    }
+
+    /**
+     * Сохраняет текущее бинарное состояние базы данных SQLite в localStorage.
+     */
+    function saveDatabaseToStorage() {
+      if (!db) return;
+      try {
+        const binaryArray = db.export();
+        const base64 = uint8ArrayToBase64(binaryArray);
+        localStorage.setItem(STORAGE_KEY, base64);
+      } catch (e) {
+        console.error('Ошибка автосохранения в localStorage:', e);
+        showToast('Не удалось сохранить состояние в localStorage (возможно, превышен лимит).', 'error');
+      }
+    }
+
+    /**
+     * Утилита выполнения параметризованного SELECT-запроса.
+     * Возвращает массив объектов [{ col1: val1, ... }] и записывает запрос в журнал.
+     */
+    function querySelect(sql, params = [], logDescription = '') {
+      logSqlQuery(sql, logDescription, params);
+      const stmt = db.prepare(sql);
+      if (params && params.length > 0) {
+        stmt.bind(params);
+      }
+      const rows = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject());
+      }
+      stmt.free();
+      return rows;
+    }
+
+    /**
+     * Утилита выполнения параметризованного модифицирующего запроса (INSERT, UPDATE, DELETE).
+     */
+    function queryRun(sql, params = [], logDescription = '') {
+      logSqlQuery(sql, logDescription, params);
+      db.run('PRAGMA foreign_keys = ON;');
+      const stmt = db.prepare(sql);
+      if (params && params.length > 0) {
+        stmt.bind(params);
+      }
+      stmt.step();
+      stmt.free();
+      saveDatabaseToStorage();
+    }
+
+    /**
+     * Записывает выполненный SQL-запрос в журнал для отображения в «SQL-инспекторе».
+     */
+    function logSqlQuery(sql, description = '', params = []) {
+      const cleanSql = sql.replace(/\s+/g, ' ').trim();
+      const time = new Date().toLocaleTimeString('ru-RU');
+      sqlHistoryLog.unshift({
+        time,
+        sql: cleanSql,
+        description,
+        params
+      });
+      if (sqlHistoryLog.length > 25) {
+        sqlHistoryLog.pop();
+      }
+      renderSqlLog();
+    }
+
+    function clearSqlLog() {
+      sqlHistoryLog.length = 0;
+      renderSqlLog();
+    }
+
+    function renderSqlLog() {
+      const container = document.getElementById('sql-query-log');
+      if (!container) return;
+
+      if (sqlHistoryLog.length === 0) {
+        container.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">Журнал пуст. Выполните поиск или добавьте запись.</div>`;
+        return;
+      }
+
+      container.innerHTML = sqlHistoryLog.map(item => `
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1">
+          <div class="flex items-center justify-between text-[11px] text-slate-500">
+            <span class="font-medium text-brand-700">${escapeHtml(item.description || 'SQL-запрос')}</span>
+            <span class="font-mono">${item.time}</span>
+          </div>
+          <pre class="font-mono text-[11px] text-slate-800 whitespace-pre-wrap break-all bg-white p-2 rounded-lg border border-slate-100">${escapeHtml(item.sql)}</pre>
+          ${item.params && item.params.length > 0 ? `<div class="text-[11px] font-mono text-slate-500">Параметры: ${escapeHtml(JSON.stringify(item.params))}</div>` : ''}
+        </div>
+      `).join('');
+    }
+
+    /**
+     * Обновляет индикатор статуса SQLite в шапке сайта.
+     */
+    function updateDbStatusBadge(isReady) {
+      const badge = document.getElementById('db-status-badge');
+      if (isReady) {
+        badge.className = 'inline-flex items-center gap-1.5 text-emerald-700 font-medium';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> SQLite WASM активна • Автосохранение`;
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 text-rose-600 font-medium';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> Ошибка загрузки БД`;
+      }
+    }
+
+    /**
+     * Переключение между вкладками «Справочник пунктов» и «SQL-инспектор».
+     */
+    function switchTab(tabName) {
+      const catalogView = document.getElementById('view-catalog');
+      const inspectorView = document.getElementById('view-inspector');
+      const btnCatalog = document.getElementById('tab-btn-catalog');
+      const btnInspector = document.getElementById('tab-btn-inspector');
+
+      if (tabName === 'catalog') {
+        catalogView.classList.remove('hidden');
+        inspectorView.classList.add('hidden');
+        btnCatalog.className = 'px-3.5 py-1.5 rounded-lg text-sm font-medium transition bg-white text-brand-700 shadow-sm';
+        btnInspector.className = 'px-3.5 py-1.5 rounded-lg text-sm font-medium transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
+      } else {
+        catalogView.classList.add('hidden');
+        inspectorView.classList.remove('hidden');
+        btnInspector.className = 'px-3.5 py-1.5 rounded-lg text-sm font-medium transition bg-white text-brand-700 shadow-sm flex items-center gap-1.5';
+        btnCatalog.className = 'px-3.5 py-1.5 rounded-lg text-sm font-medium transition text-slate-600 hover:text-slate-900';
+        renderInspectorView();
+      }
+    }
+
+    /**
+     * Полное обновление всех представлений при изменении данных в базе.
+     */
+    function renderAllViews() {
+      populateFilterDropdowns();
+      renderSummaryStats();
+      renderLocations();
+      if (!document.getElementById('view-inspector').classList.contains('hidden')) {
+        renderInspectorView();
+      }
+    }
+
+    /**
+     * Заполнение выпадающих списков категорий, районов и быстрых тегов из SQLite.
+     */
+    function populateFilterDropdowns() {
+      const categories = querySelect('SELECT id, name, icon_svg FROM categories ORDER BY id ASC', [], 'Загрузка списка категорий');
+      const districts = querySelect('SELECT DISTINCT district FROM locations ORDER BY district ASC', [], 'Загрузка уникальных районов');
+
+      const filterCatSelect = document.getElementById('filter-category');
+      const modalCatSelect = document.getElementById('loc-category');
+      const currentCatVal = filterCatSelect.value;
+
+      filterCatSelect.innerHTML = `<option value="">Все категории</option>` +
+        categories.map(c => `<option value="${c.id}">${c.icon_svg} ${escapeHtml(c.name)}</option>`).join('');
+      filterCatSelect.value = currentCatVal;
+
+      modalCatSelect.innerHTML = categories.map(c => `<option value="${c.id}">${c.icon_svg} ${escapeHtml(c.name)}</option>`).join('');
+
+      const filterDistSelect = document.getElementById('filter-district');
+      const currentDistVal = filterDistSelect.value;
+      filterDistSelect.innerHTML = `<option value="">Все районы</option>` +
+        districts.map(d => `<option value="${escapeHtml(d.district)}">${escapeHtml(d.district)}</option>`).join('');
+      filterDistSelect.value = currentDistVal;
+
+      const datalist = document.getElementById('districts-datalist');
+      datalist.innerHTML = districts.map(d => `<option value="${escapeHtml(d.district)}">`).join('');
+
+      // Быстрые кнопки-фильтры по категориям
+      const pillsContainer = document.getElementById('category-pills');
+      pillsContainer.innerHTML = `
+        <button onclick="selectCategoryPill('')" class="px-3 py-1 rounded-full text-xs font-medium transition ${currentCatVal === '' ? 'bg-brand-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+          Все направления
+        </button>
+      ` + categories.map(c => `
+        <button onclick="selectCategoryPill('${c.id}')" class="px-3 py-1 rounded-full text-xs font-medium transition inline-flex items-center gap-1 ${String(currentCatVal) === String(c.id) ? 'bg-brand-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+          <span>${c.icon_svg}</span>
+          <span>${escapeHtml(c.name)}</span>
+        </button>
+      `).join('');
+    }
+
+    function selectCategoryPill(catId) {
+      document.getElementById('filter-category').value = catId;
+      populateFilterDropdowns();
+      renderLocations();
+    }
+
+    /**
+     * Отрисовка верхних карточек статистики через агрегирующие SQL-запросы.
+     */
+    function renderSummaryStats() {
+      const statsRows = querySelect(`
+        SELECT
+          COUNT(*) AS total_locations,
+          SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_locations,
+          (SELECT COUNT(*) FROM reports) AS total_reports,
+          (SELECT COALESCE(ROUND(AVG(rating), 1), 0) FROM reports) AS avg_rating
+        FROM locations;
+      `, [], 'Подсчёт сводной статистики');
+
+      const s = statsRows[0] || { total_locations: 0, open_locations: 0, total_reports: 0, avg_rating: 0 };
+
+      document.getElementById('stats-cards').innerHTML = `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div class="text-xs font-medium text-slate-500">Всего пунктов в базе</div>
+          <div class="text-2xl font-bold text-slate-900 mt-1">${s.total_locations}</div>
+          <div class="text-[11px] text-slate-400 mt-1">Таблица <code class="font-mono">locations</code></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div class="text-xs font-medium text-slate-500">Работают сейчас</div>
+          <div class="text-2xl font-bold text-emerald-600 mt-1">${s.open_locations || 0}</div>
+          <div class="text-[11px] text-emerald-700/80 mt-1">Подтверждено жителями</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div class="text-xs font-medium text-slate-500">Отчётов и проверок</div>
+          <div class="text-2xl font-bold text-slate-900 mt-1">${s.total_reports}</div>
+          <div class="text-[11px] text-slate-400 mt-1">Таблица <code class="font-mono">reports</code></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+          <div class="text-xs font-medium text-slate-500">Средний рейтинг точек</div>
+          <div class="text-2xl font-bold text-amber-500 mt-1">★ ${s.avg_rating}</div>
+          <div class="text-[11px] text-slate-400 mt-1">Функция <code class="font-mono">AVG(rating)</code></div>
+        </div>
+      `;
+    }
+
+    /**
+     * Основной запрос фильтрации и поиска с JOIN и GROUP BY.
+     * Использует только параметризованные плейсхолдеры (?) для защиты от SQL-инъекций.
+     */
+    function renderLocations() {
+      const search = document.getElementById('filter-search').value.trim();
+      const categoryId = document.getElementById('filter-category').value;
+      const district = document.getElementById('filter-district').value;
+      const status = document.getElementById('filter-status').value;
+
+      const conditions = [];
+      const params = [];
+
+      if (search) {
+        conditions.push('(l.title LIKE ? OR l.address LIKE ? OR l.description LIKE ? OR l.district LIKE ?)');
+        const pattern = `%${search}%`;
+        params.push(pattern, pattern, pattern, pattern);
+      }
+      if (categoryId) {
+        conditions.push('l.category_id = ?');
+        params.push(Number(categoryId));
+      }
+      if (district) {
+        conditions.push('l.district = ?');
+        params.push(district);
+      }
+      if (status) {
+        conditions.push('l.status = ?');
+        params.push(status);
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      const sql = `
+        SELECT
+          l.id,
+          l.category_id,
+          l.title,
+          l.district,
+          l.address,
+          l.hours,
+          l.status,
+          l.description,
+          c.name AS category_name,
+          c.badge_color,
+          c.icon_svg,
+          COUNT(r.id) AS reports_count,
+          ROUND(AVG(r.rating), 1) AS avg_rating
+        FROM locations l
+        JOIN categories c ON l.category_id = c.id
+        LEFT JOIN reports r ON r.location_id = l.id
+        ${whereClause}
+        GROUP BY l.id
+        ORDER BY
+          CASE l.status WHEN 'open' THEN 1 WHEN 'issues' THEN 2 ELSE 3 END ASC,
+          avg_rating DESC,
+          l.id DESC;
+      `;
+
+      const locations = querySelect(sql, params, 'Поиск и фильтрация пунктов (JOIN + GROUP BY)');
+      const grid = document.getElementById('locations-grid');
+      const counter = document.getElementById('results-counter');
+
+      counter.textContent = `Найдено пунктов: ${locations.length}`;
+
+      if (locations.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
+            <div class="text-3xl">🔍</div>
+            <h3 class="text-base font-semibold text-slate-900">По вашему запросу ничего не найдено</h3>
+            <p class="text-sm text-slate-500 max-w-md mx-auto">Попробуйте изменить параметры поиска или добавьте новый пункт помощи в базу данных.</p>
+            <button onclick="resetFilters()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">
+              Сбросить фильтры
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = locations.map(loc => {
+        const statusInfo = getStatusBadgeHtml(loc.status);
+        const catColorClasses = getCategoryBadgeClasses(loc.badge_color);
+        const ratingHtml = loc.avg_rating
+          ? `<span class="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/70">★ ${loc.avg_rating} <span class="text-slate-400 font-normal">(${loc.reports_count})</span></span>`
+          : `<span class="text-xs text-slate-400">Нет оценок</span>`;
+
+        return `
+          <article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:shadow-md transition flex flex-col justify-between gap-4">
+            <div class="space-y-3">
+              <!-- Верхняя строка: категория и рейтинг -->
+              <div class="flex items-start justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border ${catColorClasses}">
+                  <span>${loc.icon_svg}</span>
+                  <span>${escapeHtml(loc.category_name)}</span>
+                </span>
+                ${ratingHtml}
+              </div>
+
+              <!-- Заголовок и адрес -->
+              <div>
+                <h3 class="text-base font-bold text-slate-900 leading-snug">${escapeHtml(loc.title)}</h3>
+                <div class="mt-1.5 space-y-1 text-xs text-slate-600">
+                  <div class="flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    <span><strong>${escapeHtml(loc.district)} р-н</strong>, ${escapeHtml(loc.address)}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span>${escapeHtml(loc.hours)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Описание -->
+              <p class="text-xs sm:text-sm text-slate-600 line-clamp-3 leading-relaxed">
+                ${escapeHtml(loc.description)}
+              </p>
+            </div>
+
+            <!-- Нижняя панель карточки: статус и действия -->
+            <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              ${statusInfo}
+              <div class="flex items-center gap-1">
+                <button onclick="openDetailsModal(${loc.id})" class="px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-semibold transition">
+                  Отзывы (${loc.reports_count})
+                </button>
+                <button onclick="openEditLocationModal(${loc.id})" title="Редактировать пункт (UPDATE)" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                </button>
+                <button onclick="confirmDeleteLocation(${loc.id}, '${escapeHtml(loc.title).replace(/'/g, "\\'")}')" title="Удалить пункт (DELETE)" class="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function resetFilters() {
+      document.getElementById('filter-search').value = '';
+      document.getElementById('filter-category').value = '';
+      document.getElementById('filter-district').value = '';
+      document.getElementById('filter-status').value = '';
+      populateFilterDropdowns();
+      renderLocations();
+    }
+
+    /**
+     * =========================================================================
+     * CRUD ОПЕРАЦИИ: ДОБАВЛЕНИЕ, РЕДАКТИРОВАНИЕ И УДАЛЕНИЕ ПУНКТОВ (locations)
+     * =========================================================================
+     */
+    function openAddLocationModal() {
+      document.getElementById('modal-location-title').textContent = 'Добавить новый пункт помощи';
+      document.getElementById('loc-id').value = '';
+      document.getElementById('location-form').reset();
+      document.getElementById('loc-status').value = 'open';
+      document.getElementById('modal-location').classList.remove('hidden');
+    }
+
+    function openEditLocationModal(id) {
+      const rows = querySelect('SELECT * FROM locations WHERE id = ?', [id], `Получение данных пункта #${id} для редактирования`);
+      if (rows.length === 0) return;
+      const loc = rows[0];
+
+      document.getElementById('modal-location-title').textContent = `Редактирование пункта #${loc.id}`;
+      document.getElementById('loc-id').value = loc.id;
+      document.getElementById('loc-title').value = loc.title;
+      document.getElementById('loc-category').value = loc.category_id;
+      document.getElementById('loc-district').value = loc.district;
+      document.getElementById('loc-address').value = loc.address;
+      document.getElementById('loc-hours').value = loc.hours;
+      document.getElementById('loc-status').value = loc.status;
+      document.getElementById('loc-description').value = loc.description;
+
+      document.getElementById('modal-location').classList.remove('hidden');
+    }
+
+    function closeLocationModal() {
+      document.getElementById('modal-location').classList.add('hidden');
+    }
+
+    function handleSaveLocation(event) {
+      event.preventDefault();
+
+      const id = document.getElementById('loc-id').value;
+      const title = document.getElementById('loc-title').value.trim();
+      const categoryId = Number(document.getElementById('loc-category').value);
+      const district = document.getElementById('loc-district').value.trim();
+      const address = document.getElementById('loc-address').value.trim();
+      const hours = document.getElementById('loc-hours').value.trim();
+      const status = document.getElementById('loc-status').value;
+      const description = document.getElementById('loc-description').value.trim();
+
+      if (id) {
+        // UPDATE существующей записи
+        queryRun(
+          `UPDATE locations
+           SET category_id = ?, title = ?, district = ?, address = ?, hours = ?, status = ?, description = ?
+           WHERE id = ?`,
+          [categoryId, title, district, address, hours, status, description, Number(id)],
+          `Обновление пункта #${id} (UPDATE)`
+        );
+        showToast('Пункт успешно обновлён в базе SQLite!', 'success');
+      } else {
+        // INSERT новой записи
+        queryRun(
+          `INSERT INTO locations (category_id, title, district, address, hours, status, description)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [categoryId, title, district, address, hours, status, description],
+          'Добавление нового пункта (INSERT INTO locations)'
+        );
+        showToast('Новый пункт помощи добавлен в базу SQLite!', 'success');
+      }
+
+      closeLocationModal();
+      renderAllViews();
+    }
+
+    function confirmDeleteLocation(id, title) {
+      document.getElementById('confirm-title').textContent = 'Удалить пункт из базы данных?';
+      document.getElementById('confirm-message').textContent =
+        `Вы действительно хотите удалить «${title}»? Все связанные с ним отзывы в таблице reports также будут удалены (ON DELETE CASCADE).`;
+
+      const actionBtn = document.getElementById('confirm-action-btn');
+      actionBtn.onclick = () => {
+        queryRun('DELETE FROM locations WHERE id = ?', [id], `Каскадное удаление пункта #${id} (DELETE)`);
+        closeConfirmModal();
+        renderAllViews();
+        showToast('Пункт и связанные отзывы удалены.', 'info');
+      };
+
+      document.getElementById('modal-confirm').classList.remove('hidden');
+    }
+
+    /**
+     * =========================================================================
+     * ДЕТАЛЬНАЯ КАРТОЧКА ПУНКТА И ДОБАВЛЕНИЕ ОТЗЫВОВ/СТАТУСА (reports)
+     * =========================================================================
+     */
+    function openDetailsModal(locationId) {
+      const rows = querySelect(`
+        SELECT l.*, c.name AS category_name, c.icon_svg
+        FROM locations l
+        JOIN categories c ON l.category_id = c.id
+        WHERE l.id = ?
+      `, [locationId], `Загрузка деталей пункта #${locationId}`);
+
+      if (rows.length === 0) return;
+      const loc = rows[0];
+
+      document.getElementById('report-location-id').value = loc.id;
+      document.getElementById('details-category-badge').textContent = `${loc.icon_svg} ${loc.category_name}`;
+      document.getElementById('details-title').textContent = loc.title;
+      document.getElementById('details-address').textContent = `${loc.district} район, ${loc.address}`;
+      document.getElementById('details-hours').textContent = loc.hours;
+      document.getElementById('details-status-badge').innerHTML = getStatusBadgeHtml(loc.status);
+      document.getElementById('details-description').textContent = loc.description;
+      document.getElementById('report-status').value = loc.status;
+
+      renderLocationReports(locationId);
+      document.getElementById('modal-details').classList.remove('hidden');
+    }
+
+    function closeDetailsModal() {
+      document.getElementById('modal-details').classList.add('hidden');
+    }
+
+    function renderLocationReports(locationId) {
+      const reports = querySelect(`
+        SELECT id, author_name, reported_status, rating, comment, created_at
+        FROM reports
+        WHERE location_id = ?
+        ORDER BY datetime(created_at) DESC, id DESC
+      `, [locationId], `Выборка отзывов для пункта #${locationId}`);
+
+      document.getElementById('details-reports-count').textContent = `Всего записей: ${reports.length}`;
+      const list = document.getElementById('details-reports-list');
+
+      if (reports.length === 0) {
+        list.innerHTML = `<div class="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">Пока нет отчётов. Станьте первым, кто подтвердит работу точки!</div>`;
+        return;
+      }
+
+      list.innerHTML = reports.map(r => `
+        <div class="p-3.5 rounded-xl border border-slate-200 bg-white space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-xs text-slate-900">${escapeHtml(r.author_name)}</span>
+              <span class="text-xs text-amber-500">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              ${getStatusBadgeHtml(r.reported_status)}
+              <span class="text-[11px] text-slate-400 font-mono">${escapeHtml(r.created_at)}</span>
+            </div>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-700">${escapeHtml(r.comment)}</p>
+        </div>
+      `).join('');
+    }
+
+    function handleAddReport(event) {
+      event.preventDefault();
+
+      const locationId = Number(document.getElementById('report-location-id').value);
+      const author = document.getElementById('report-author').value.trim();
+      const status = document.getElementById('report-status').value;
+      const rating = Number(document.getElementById('report-rating').value);
+      const comment = document.getElementById('report-comment').value.trim();
+
+      // 1. Добавляем отчёт в таблицу reports
+      queryRun(
+        `INSERT INTO reports (location_id, author_name, reported_status, rating, comment)
+         VALUES (?, ?, ?, ?, ?)`,
+        [locationId, author, status, rating, comment],
+        `Добавление отчёта жителя для пункта #${locationId} (INSERT)`
+      );
+
+      // 2. Синхронизируем актуальный статус точки в таблице locations
+      queryRun(
+        `UPDATE locations SET status = ? WHERE id = ?`,
+        [status, locationId],
+        `Обновление статуса пункта #${locationId} по последнему отчёту (UPDATE)`
+      );
+
+      document.getElementById('report-comment').value = '';
+      document.getElementById('details-status-badge').innerHTML = getStatusBadgeHtml(status);
+      renderLocationReports(locationId);
+      renderAllViews();
+      showToast('Спасибо! Ваш отчёт сохранён, а статус пункта обновлён.', 'success');
+    }
+
+    /**
+     * =========================================================================
+     * SQL-ИНСПЕКТОР: СХЕМА ТАБЛИЦ, АНАЛИТИКА GROUP BY И ИНТЕРАКТИВНАЯ КОНСОЛЬ
+     * =========================================================================
+     */
+    function renderInspectorView() {
+      // 1. Получаем DDL-схему таблиц из системной таблицы sqlite_master
+      const tables = querySelect(`
+        SELECT name, sql
+        FROM sqlite_master
+        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+        ORDER BY rowid ASC
+      `, [], 'Чтение DDL-схемы из sqlite_master');
+
+      document.getElementById('schema-cards').innerHTML = tables.map(t => {
+        const countRes = querySelect(`SELECT COUNT(*) AS cnt FROM "${t.name}"`, [], `Подсчёт строк в ${t.name}`);
+        const rowCount = countRes[0]?.cnt ?? 0;
+
+        return `
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col justify-between gap-2">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-mono text-xs font-bold text-brand-700 bg-brand-100 px-2 py-0.5 rounded">${escapeHtml(t.name)}</span>
+                <span class="text-xs text-slate-500">Записей: <strong>${rowCount}</strong></span>
+              </div>
+              <pre class="font-mono text-[11px] text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200/80 overflow-x-auto leading-relaxed">${escapeHtml(t.sql)}</pre>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 2. Таблица аналитики по категориям (LEFT JOIN + GROUP BY)
+      const catStats = querySelect(`
+        SELECT
+          c.icon_svg,
+          c.name,
+          COUNT(DISTINCT l.id) AS locations_count,
+          COUNT(r.id) AS reports_count,
+          COALESCE(ROUND(AVG(r.rating), 2), 0) AS avg_rating
+        FROM categories c
+        LEFT JOIN locations l ON l.category_id = c.id
+        LEFT JOIN reports r ON r.location_id = l.id
+        GROUP BY c.id
+        ORDER BY locations_count DESC, avg_rating DESC
+      `, [], 'Аналитика по категориям (LEFT JOIN + GROUP BY)');
+
+      document.getElementById('analytics-categories-body').innerHTML = catStats.map(row => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-3 font-medium text-slate-800">${row.icon_svg} ${escapeHtml(row.name)}</td>
+          <td class="py-2.5 px-3 text-right font-mono">${row.locations_count}</td>
+          <td class="py-2.5 px-3 text-right font-mono">${row.reports_count}</td>
+          <td class="py-2.5 px-3 text-right font-mono text-amber-600 font-semibold">${row.avg_rating > 0 ? '★ ' + row.avg_rating : '—'}</td>
+        </tr>
+      `).join('');
+
+      // 3. Таблица аналитики по районам (GROUP BY district)
+      const distStats = querySelect(`
+        SELECT
+          district,
+          COUNT(*) AS total_count,
+          SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS active_count
+        FROM locations
+        GROUP BY district
+        ORDER BY total_count DESC
+      `, [], 'Аналитика по районам (GROUP BY district)');
+
+      document.getElementById('analytics-districts-body').innerHTML = distStats.map(row => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-3 font-medium text-slate-800">${escapeHtml(row.district)}</td>
+          <td class="py-2.5 px-3 text-right font-mono">${row.total_count}</td>
+          <td class="py-2.5 px-3 text-right font-mono text-emerald-600 font-semibold">${row.active_count}</td>
+        </tr>
+      `).join('');
+
+      renderSqlLog();
+    }
+
+    /**
+     * Быстрые шаблоны SQL-запросов для демонстрации преподавателю на защите РК2.
+     */
+    function setPresetQuery(type) {
+      const input = document.getElementById('sql-console-input');
+      if (type === 'join') {
+        input.value = `SELECT l.id, c.name AS category, l.title, l.district, COUNT(r.id) AS reports_count, ROUND(AVG(r.rating), 2) AS avg_rating\nFROM locations l\nJOIN categories c ON l.category_id = c.id\nLEFT JOIN reports r ON r.location_id = l.id\nGROUP BY l.id\nORDER BY avg_rating DESC, reports_count DESC;`;
+      } else if (type === 'top') {
+        input.value = `SELECT l.title, l.district, ROUND(AVG(r.rating), 2) AS rating, COUNT(r.id) AS reviews\nFROM locations l\nJOIN reports r ON r.location_id = l.id\nGROUP BY l.id\nHAVING COUNT(r.id) >= 1\nORDER BY rating DESC LIMIT 5;`;
+      } else if (type === 'reports') {
+        input.value = `SELECT r.id, l.title AS location, r.author_name, r.reported_status, r.rating, r.comment, r.created_at\nFROM reports r\nJOIN locations l ON r.location_id = l.id\nORDER BY r.id DESC;`;
+      } else if (type === 'indexes') {
+        input.value = `SELECT name AS index_name, tbl_name AS table_name, sql\nFROM sqlite_master\nWHERE type = 'index' AND name NOT LIKE 'sqlite_%';`;
+      }
+      executeCustomSQL();
+    }
+
+    /**
+     * Выполнение произвольного SQL-запроса из консоли инспектора.
+     */
+    function executeCustomSQL() {
+      const sqlText = document.getElementById('sql-console-input').value.trim();
+      const output = document.getElementById('sql-console-output');
+
+      if (!sqlText) {
+        output.innerHTML = `<span class="text-amber-600">Введите SQL-запрос для выполнения.</span>`;
+        return;
+      }
+
+      try {
+        logSqlQuery(sqlText, 'Ручной запрос в SQL-инспекторе');
+        const results = db.exec(sqlText);
+        saveDatabaseToStorage();
+
+        // Если запрос изменял данные (INSERT/UPDATE/DELETE), обновим UI
+        if (!/^\s*(SELECT|PRAGMA|EXPLAIN)/i.test(sqlText)) {
+          renderAllViews();
+        }
+
+        if (results.length === 0) {
+          output.innerHTML = `<div class="text-emerald-700 font-semibold">✓ Запрос успешно выполнен. Возвращено 0 строк (изменения сохранены).</div>`;
+          return;
+        }
+
+        // Рендерим таблицу результатов первого набора данных
+        const { columns, values } = results[0];
+        const headerHtml = columns.map(col => `<th class="py-2 px-3 bg-slate-200/70 text-slate-800 font-semibold border-b border-slate-300 text-left">${escapeHtml(col)}</th>`).join('');
+        const bodyHtml = values.map(row => `
+          <tr class="border-b border-slate-200/60 hover:bg-white">
+            ${row.map(cell => `<td class="py-1.5 px-3 text-slate-700 whitespace-nowrap">${cell === null ? '<span class="text-slate-400">NULL</span>' : escapeHtml(String(cell))}</td>`).join('')}
+          </tr>
+        `).join('');
+
+        output.innerHTML = `
+          <div class="text-[11px] text-emerald-700 mb-2">✓ Найдено строк: ${values.length}</div>
+          <div class="overflow-x-auto rounded-lg border border-slate-200">
+            <table class="w-full border-collapse text-xs">
+              <thead><tr>${headerHtml}</tr></thead>
+              <tbody>${bodyHtml}</tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        output.innerHTML = `<div class="text-rose-600 font-semibold">Ошибка SQLite: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    /**
+     * =========================================================================
+     * ЭКСПОРТ (.sqlite), ИМПОРТ И СБРОС БАЗЫ ДАННЫХ
+     * =========================================================================
+     */
+    function exportDatabase() {
+      if (!db) return;
+      const binaryArray = db.export();
+      const blob = new Blob([binaryArray], { type: 'application/x-sqlite3' });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement('a');
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.download = `eco_navigator_${dateStr}.sqlite`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      logSqlQuery('EXPORT DATABASE (.sqlite)', 'База данных выгружена в бинарный файл SQLite');
+      showToast('Файл базы данных .sqlite успешно скачан!', 'success');
+    }
+
+    function importDatabase(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const uInt8Array = new Uint8Array(e.target.result);
+          const candidateDb = new SQL.Database(uInt8Array);
+
+          // Проверяем, что в загруженной БД есть наши таблицы
+          const check = candidateDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('categories', 'locations', 'reports')");
+          if (!check.length || check[0].values.length < 3) {
+            candidateDb.close();
+            showToast('Загруженный файл не содержит нужных таблиц (categories, locations, reports).', 'error');
+            return;
+          }
+
+          if (db) db.close();
+          db = candidateDb;
+          db.run('PRAGMA foreign_keys = ON;');
+          saveDatabaseToStorage();
+          logSqlQuery('IMPORT DATABASE (.sqlite)', `Загружена база данных из файла "${file.name}"`);
+          renderAllViews();
+          showToast(`База «${file.name}» успешно импортирована!`, 'success');
+        } catch (err) {
+          showToast('Ошибка чтения файла базы данных: ' + err.message, 'error');
+        } finally {
+          event.target.value = '';
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function openResetModal() {
+      document.getElementById('confirm-title').textContent = 'Сбросить базу к исходным данным?';
+      document.getElementById('confirm-message').textContent =
+        'Все добавленные вами пункты и отзывы будут удалены, а база данных вернётся к начальному состоянию.';
+
+      const actionBtn = document.getElementById('confirm-action-btn');
+      actionBtn.onclick = () => {
+        localStorage.removeItem(STORAGE_KEY);
+        createFreshDatabase();
+        closeConfirmModal();
+        renderAllViews();
+        showToast('База данных сброшена к исходному состоянию.', 'info');
+      };
+
+      document.getElementById('modal-confirm').classList.remove('hidden');
+    }
+
+    function closeConfirmModal() {
+      document.getElementById('modal-confirm').classList.add('hidden');
+    }
+
+    /**
+     * =========================================================================
+     * ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ UI И КОНВЕРТАЦИИ ДАННЫХ
+     * =========================================================================
+     */
+    function getStatusBadgeHtml(status) {
+      if (status === 'open') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Работает</span>`;
+      }
+      if (status === 'issues') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/80"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Есть нюансы</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200/80"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Закрыто</span>`;
+    }
+
+    function getCategoryBadgeClasses(color) {
+      const map = {
+        amber: 'bg-amber-50 text-amber-800 border-amber-200/80',
+        emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200/80',
+        sky: 'bg-sky-50 text-sky-800 border-sky-200/80',
+        rose: 'bg-rose-50 text-rose-800 border-rose-200/80',
+        purple: 'bg-purple-50 text-purple-800 border-purple-200/80'
+      };
+      return map[color] || 'bg-slate-100 text-slate-700 border-slate-200';
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+
+      const styles = {
+        success: 'bg-slate-900 text-white border-emerald-500',
+        error: 'bg-rose-950 text-white border-rose-500',
+        info: 'bg-slate-800 text-white border-slate-600'
+      };
+
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border-l-4 text-xs sm:text-sm font-medium transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function uint8ArrayToBase64(bytes) {
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToUint8Array(base64) {
+      const binary = atob(base64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    // Запуск приложения после загрузки DOM
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
